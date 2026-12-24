@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="认知拓展">
+  <rect width="64" height="64" rx="16" fill="#1f5748"/>
+  <path d="M14.5 23.2c7.2-1 13.5.9 17.5 4.9v20.2c-4-3.5-10.3-5.2-17.5-4.4V23.2Z" fill="#f7f1e3"/>
+  <path d="M49.5 23.2c-7.2-1-13.5.9-17.5 4.9v20.2c4-3.5 10.3-5.2 17.5-4.4V23.2Z" fill="#e4d6b9"/>
+  <circle cx="32" cy="17.2" r="3.2" fill="#e8b66b"/>
+  <path d="M32 20.4v8.6" fill="none" stroke="#e8b66b" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>
+</svg>

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f2ede2">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="description" content="认知拓展：每天读一篇文章，选三题，写一段自己的理解。答完当场判分，再把你的思考存入云端。">
+  <title>认知拓展｜每天读一篇，想清楚一点</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <a class="brand" id="brandHome" href="./">
+        <img class="brand-mark" src="./favicon.svg" width="36" height="36" alt="">
+        <span class="brand-text">
+          <span class="brand-name">认知拓展</span>
+          <span class="brand-tag">每日一读 · 三题一思</span>
+        </span>
+      </a>
+      <div class="topbar-tools">
+        <label class="issue-picker" for="issueSelect">
+          <span class="issue-picker-label">篇目</span>
+          <span class="select-wrap">
+            <select id="issueSelect" aria-label="切换往期篇目" disabled>
+              <option value="">加载中…</option>
+            </select>
+            <svg class="chev" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false"><path d="M3.2 5.7 8 10.4l4.8-4.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+        </label>
+      </div>
+    </div>
+    <div class="read-progress" aria-hidden="true"><span id="readProgressBar"></span></div>
+  </header>
+
+  <main id="main" class="site-main" tabindex="-1">
+    <div id="loadingView" class="loading-view" role="status" aria-live="polite">
+      <div class="skeleton skeleton-kicker"></div>
+      <div class="skeleton skeleton-title"></div>
+      <div class="skeleton skeleton-title short"></div>
+      <div class="skeleton skeleton-sub"></div>
+      <div class="skeleton skeleton-card"></div>
+      <p class="loading-caption">正在翻开这一期…</p>
+    </div>
+
+    <section id="stateView" class="state-view" aria-labelledby="stateTitle" hidden>
+      <div class="state-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="30" height="30" focusable="false"><path d="M16 5.5c4.6 0 8.4 3.3 8.4 8.1 0 4.7-3.6 7.9-7.1 11.2l-1.3 1.3-1.3-1.3C11.2 21.5 7.6 18.3 7.6 13.6c0-4.8 3.8-8.1 8.4-8.1Z" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M16 10.5v6.2M16 19.8v.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+      </div>
+      <p class="eyebrow" id="stateEyebrow">网络打了个盹</p>
+      <h1 id="stateTitle">这一页暂时翻不开</h1>
+      <p id="stateMessage" class="state-message"></p>
+      <div class="state-actions">
+        <button type="button" id="stateRetry" class="btn btn-primary">重新加载</button>
+        <button type="button" id="stateLatest" class="btn btn-quiet" hidden>回到最新一期</button>
+      </div>
+    </section>
+
+    <div id="issueView" hidden>
+      <div class="layout">
+        <div class="main-col">
+          <header class="hero" aria-labelledby="articleTitle">
+            <p class="hero-kicker">
+              <span class="kicker-issue" id="heroIssue">第 01 篇</span>
+              <span class="kicker-sep" aria-hidden="true"></span>
+              <time id="heroDate"></time>
+            </p>
+            <h1 class="hero-title" id="articleTitle" tabindex="-1"></h1>
+            <p class="hero-subtitle" id="articleSubtitle"></p>
+            <div class="hero-meta">
+              <span class="chip chip-level" id="heroLevel"></span>
+              <span class="meta-item" id="heroMinutes"></span>
+              <span class="meta-item" id="heroQuizMeta"></span>
+            </div>
+            <p class="hero-jump"><a class="text-link" href="#quiz">读完了，去做题 <span class="text-link-arrow" aria-hidden="true">↓</span></a></p>
+          </header>
+
+          <details class="archive-drawer" id="archiveDrawer">
+            <summary>
+              <span class="archive-drawer-title">往期篇目</span>
+              <span class="archive-drawer-count" id="archiveDrawerCount"></span>
+              <svg class="chev" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><path d="M3.2 5.7 8 10.4l4.8-4.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </summary>
+            <ol class="archive-list mobile-archive-list" id="archiveListMobile"></ol>
+          </details>
+
+          <article class="paper article-paper" aria-label="文章正文">
+            <div id="articleBody" class="prose"></div>
+            <div class="article-after">
+              <div class="footnote" id="footerNoteWrap" hidden>
+                <p class="mini-label">编者注</p>
+                <p id="footerNote" class="footnote-text"></p>
+              </div>
+              <details class="sources" id="sourcesWrap" hidden>
+                <summary>
+                  <span class="sources-title">来源与延伸阅读</span>
+                  <span class="sources-count" id="sourcesCount"></span>
+                  <svg class="chev" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" focusable="false"><path d="M3.2 5.7 8 10.4l4.8-4.7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </summary>
+                <ol id="sourcesList" class="sources-list"></ol>
+              </details>
+            </div>
+          </article>
+
+          <section class="quiz-section" id="quiz" aria-labelledby="quizHeading">
+            <header class="section-head">
+              <p class="eyebrow">Part 02 · 检测一下</p>
+              <h2 id="quizHeading">合上文章，先凭记忆答三题</h2>
+              <p class="lede" id="quizLede">不必回头翻。点选或使用方向键都可以；光标在选项上时，按 A–D 也能直接选。</p>
+              <p class="quiz-status" id="quizStatus" role="status" aria-live="polite"></p>
+            </header>
+
+            <div id="importBanner" class="import-banner" hidden>
+              <div class="import-banner-text">
+                <span class="import-icon" aria-hidden="true">
+                  <svg viewBox="0 0 16 16" width="12" height="12" focusable="false"><path d="m3 8.4 3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </span>
+                <p id="importBannerText"></p>
+              </div>
+              <div class="import-banner-actions">
+                <button id="importReviewBtn" type="button" class="btn btn-secondary btn-small">查看讲解</button>
+                <button id="importRedoBtn" type="button" class="btn btn-quiet btn-small">重新作答</button>
+              </div>
+              <p id="importError" class="inline-error import-error" role="alert" hidden></p>
+            </div>
+
+            <form id="answerForm" novalidate>
+              <div id="quizList" class="quiz-list"></div>
+
+              <section class="write-section" aria-labelledby="writeHeading">
+                <header class="section-head compact">
+                  <p class="eyebrow">Part 03 · 写下思考</p>
+                  <h2 id="writeHeading">把理解，换成自己的话</h2>
+                </header>
+                <div class="write-card">
+                  <label class="reflection-label" for="reflection" id="reflectionLabel">用你自己的话解释一下：为什么这么选？还可以说哪里是你的边界</label>
+                  <p class="field-help" id="reflectionHelp">不必写成标准答案。一个理由、一个还不确定的地方，或者一个反例，都可以。</p>
+                  <textarea id="reflection" name="reflection" rows="5" maxlength="1200" placeholder="比如：我选 B，是因为……不过当……时，这个说法可能就不成立了。" aria-describedby="reflectionHelp reflectionCount" spellcheck="false" autocomplete="off"></textarea>
+                  <div class="write-foot">
+                    <span class="counter" id="reflectionCount">0 / 1200</span>
+                    <button type="button" class="link-btn" id="clearDraftBtn" aria-describedby="clearDraftNote" disabled>清空草稿</button>
+                    <span id="clearDraftNote" class="sr-only">只清空简答文字，不会清空已选答案。</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="submit-card" id="submitCard" aria-labelledby="submitHeading">
+                <div class="submit-copy">
+                  <p class="eyebrow eyebrow-light">提交前</p>
+                  <h2 id="submitHeading">把这一次的想法留下来</h2>
+                  <ul class="prep-list">
+                    <li><span class="prep-mark" aria-hidden="true">1</span><span>三题都要选一项，没选完会提醒你。</span></li>
+                    <li><span class="prep-mark" aria-hidden="true">2</span><span>简答可以留空，写一两句会让下一期更贴近你。</span></li>
+                    <li><span class="prep-mark" aria-hidden="true">3</span><span>提交后立即判分并显示讲解。云端保存，还需你在 GitHub 页面点一次 <strong>Create issue</strong>。</span></li>
+                  </ul>
+                </div>
+                <div class="submit-action">
+                  <button type="submit" id="submitBtn" class="btn btn-light btn-lg">
+                    <span id="submitBtnLabel">提交并判分</span>
+                    <span class="btn-arrow" aria-hidden="true">→</span>
+                  </button>
+                  <p class="submit-progress" id="submitProgress">已选 0 / 3 题</p>
+                </div>
+                <p id="submitError" class="inline-error on-dark" role="alert" hidden></p>
+              </section>
+            </form>
+
+            <section class="result-panel" id="result" aria-labelledby="resultHeading" hidden>
+              <div class="result-top">
+                <div class="score-ring" id="scoreRing" role="img" aria-label="本次得分">
+                  <div class="score-ring-inner">
+                    <strong id="scoreValue">0</strong><span id="scoreTotal">/ 3</span>
+                  </div>
+                </div>
+                <div class="result-heading">
+                  <p class="eyebrow" id="resultEyebrow">本页判分</p>
+                  <h2 id="resultHeading" tabindex="-1"></h2>
+                  <p class="result-summary" id="resultSummary"></p>
+                  <div class="cloud-row">
+                    <p class="cloud-status" id="cloudStatus" role="status"></p>
+                    <button type="button" class="link-btn cloud-refresh" id="refreshCloudBtn">刷新云端状态</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="result-actions">
+                <a class="btn btn-primary" id="githubLink" href="https://github.com/Abagnale-J/AI-/issues/new" target="_blank" rel="noopener noreferrer">打开 GitHub 提交页 <span class="ext" aria-hidden="true">↗</span><span class="sr-only">（在新标签页打开）</span></a>
+                <button type="button" class="btn btn-outline" id="copyBtn">复制提交内容</button>
+                <button type="button" class="btn btn-quiet" id="redoBtn">重新作答</button>
+              </div>
+              <p class="popup-note" id="popupNote" role="status" aria-live="polite"></p>
+              <p class="copy-status" id="copyStatus" role="status" aria-live="polite"></p>
+              <p class="length-note" id="lengthNote" hidden></p>
+
+              <div class="save-notice" id="saveNoticePending">
+                <p class="save-notice-strong"><span aria-hidden="true">↗</span> 这里已经判分，但云端还没有保存。</p>
+                <p>请在打开的 GitHub 页面点一次 <strong>Create issue</strong>（创建 issue），云端才会保存你的答案与思考；下一期会据此调整难度。如果没看到新建 issue 的页面，请点上面的「打开 GitHub 提交页」，或使用「复制提交内容」。</p>
+              </div>
+              <div class="save-notice save-notice-done" id="saveNoticeDone" hidden>
+                <p class="save-notice-strong"><span aria-hidden="true">✓</span> 云端已有这一期的作答记录。</p>
+                <p>想修改的话可以「重新作答」；再次提交会作为新的一次 response，云端以最新一次为准。</p>
+              </div>
+
+              <div class="snapshot">
+                <h3 class="snapshot-title">你这次写下的</h3>
+                <p id="reflectionSnapshot" class="snapshot-text"></p>
+              </div>
+            </section>
+          </section>
+        </div>
+
+        <aside class="rail" aria-label="本篇进度与往期篇目">
+          <section class="rail-card progress-card" aria-labelledby="progressHeading">
+            <p class="eyebrow" id="progressHeading">本篇进度</p>
+            <ol class="steps">
+              <li class="step" data-step="quiz"><span class="step-dot" aria-hidden="true"></span><span class="step-name">选三题</span><span class="step-meta" id="stepQuiz">0 / 3</span></li>
+              <li class="step" data-step="write"><span class="step-dot" aria-hidden="true"></span><span class="step-name">写思考</span><span class="step-meta" id="stepWrite">未写</span></li>
+              <li class="step" data-step="grade"><span class="step-dot" aria-hidden="true"></span><span class="step-name">判分看讲解</span><span class="step-meta" id="stepGrade">未提交</span></li>
+            </ol>
+            <p class="rail-tip" id="railTip">先读文章。读完，合上再答。</p>
+          </section>
+          <section class="rail-card archive-card" aria-labelledby="archiveHeading">
+            <p class="eyebrow" id="archiveHeading">往期篇目</p>
+            <ol class="archive-list" id="archiveList"></ol>
+          </section>
+        </aside>
+      </div>
+
+      <footer class="site-footer">
+        <div class="footer-brand">
+          <img src="./favicon.svg" width="24" height="24" alt="">
+          <span>认知拓展</span>
+        </div>
+        <p>每天读一篇，选三题，写一段自己的理解。</p>
+        <p class="footer-fine">答题内容只留在你的浏览器，除非你在 GitHub 页面确认创建 issue。公开站点不展示任何人的作答原文，也不使用 Cookie、统计脚本或外部字体。</p>
+      </footer>
+    </div>
+  </main>
+
+  <noscript>
+    <div class="noscript">
+      <h1>需要启用 JavaScript</h1>
+      <p>文章、三题检测与提交都需要在本页启用 JavaScript 才能使用。请启用后刷新页面。</p>
+    </div>
+  </noscript>
+  <div id="liveRegion" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

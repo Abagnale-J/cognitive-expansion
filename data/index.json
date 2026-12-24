@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "latest": "2026-12-24",
+  "issues": [
+    {
+      "date": "2026-12-24",
+      "issue": 1,
+      "title": "脚手架不是替你做：为什么“看懂了”还不等于学会",
+      "level": "基础档",
+      "estimatedMinutes": 9,
+      "answered": true,
+      "score": 3
+    }
+  ]
+}
