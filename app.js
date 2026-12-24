@@ -303,8 +303,59 @@
    * network
    * ------------------------------------------------------------------ */
 
+  function cloneData(value) {
+    if (value === null || typeof value !== 'object') return value;
+    if (typeof window.structuredClone === 'function') {
+      try { return window.structuredClone(value); } catch (err) { /* fall through */ }
+    }
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  function hasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  /* Optional single-file deployment: the publisher may inline the data and set
+     window.__COG_DATA__ = { index, articles: { "YYYY-MM-DD": article }, keys: { "YYYY-MM-DD": key } }
+     before this script runs. Lookups are lazy (the keys bucket is not touched by
+     boot or by ordinary editing) and every read returns a fresh deep copy, so
+     the bootstrap object itself is never mutated. When __COG_DATA__ is absent
+     the normal fetch path below is used unchanged for local development. */
+  function bootstrapLookup(url) {
+    var data = window.__COG_DATA__;
+    if (!data || typeof data !== 'object') return null;
+    var href;
+    try { href = new URL(url, document.baseURI).href; } catch (err) { return null; }
+    if (href === INDEX_URL) {
+      if (hasOwn(data, 'index') && data.index !== null && data.index !== undefined) {
+        return { found: true, value: data.index };
+      }
+      return { found: true, missing: true };
+    }
+    var path;
+    try { path = new URL(href).pathname; } catch (err) { return null; }
+    var m = /(?:^|\/)data\/(articles|keys)\/(\d{4}-\d{2}-\d{2})\.json$/.exec(path);
+    if (!m) return null;
+    var bucketName = m[1];
+    var date = m[2];
+    var bucket = data[bucketName];
+    if (bucket && typeof bucket === 'object' && hasOwn(bucket, date) && bucket[date] !== null && bucket[date] !== undefined) {
+      return { found: true, value: bucket[date] };
+    }
+    return { found: true, missing: true };
+  }
+
   async function fetchJson(url, options) {
     options = options || {};
+    var boot = bootstrapLookup(url);
+    if (boot) {
+      if (boot.missing) {
+        var missing = makeKindError('not-found', 'bootstrap data missing');
+        missing.status = 404;
+        throw missing;
+      }
+      return cloneData(boot.value);
+    }
     var external = options.signal || null;
     var timeoutMs = options.timeoutMs || 15000;
     var ctrl = new AbortController();
