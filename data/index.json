@@ -1,7 +1,16 @@
 {
   "schemaVersion": 1,
-  "latest": "2026-12-24",
+  "latest": "2026-12-25",
   "issues": [
+    {
+      "date": "2026-12-25",
+      "issue": 2,
+      "title": "提取练习：练到的，主要是你实际提取过的那部分",
+      "level": "中档",
+      "estimatedMinutes": 9,
+      "answered": false,
+      "score": null
+    },
     {
       "date": "2026-12-24",
       "issue": 1,
