@@ -1,7 +1,16 @@
 {
   "schemaVersion": 1,
-  "latest": "2026-12-25",
+  "latest": "2026-12-26",
   "issues": [
+    {
+      "date": "2026-12-26",
+      "issue": 3,
+      "title": "阳性结果就是高概率吗？先看基础率",
+      "level": "中档",
+      "estimatedMinutes": 9,
+      "answered": false,
+      "score": null
+    },
     {
       "date": "2026-12-25",
       "issue": 2,
