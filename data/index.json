@@ -1,7 +1,16 @@
 {
   "schemaVersion": 1,
-  "latest": "2026-12-26",
+  "latest": "2026-12-27",
   "issues": [
+    {
+      "date": "2026-12-27",
+      "issue": 4,
+      "title": "真正的成本，是你为此放弃了什么",
+      "level": "中档",
+      "estimatedMinutes": 9,
+      "answered": false,
+      "score": null
+    },
     {
       "date": "2026-12-26",
       "issue": 3,
