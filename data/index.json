@@ -1,7 +1,16 @@
 {
   "schemaVersion": 1,
-  "latest": "2026-12-28",
+  "latest": "2026-12-30",
   "issues": [
+    {
+      "date": "2026-12-30",
+      "issue": 6,
+      "title": "进化不是上楼梯：适应只有「在此处合适」",
+      "level": "中档",
+      "estimatedMinutes": 9,
+      "answered": false,
+      "score": null
+    },
     {
       "date": "2026-12-28",
       "issue": 5,
