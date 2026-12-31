@@ -53,6 +53,7 @@
     recoveryPanel: byId('recoveryPanel'),
     recoveryText: byId('recoveryText'),
     recoveryList: byId('recoveryList'),
+    recoveryRetryBtn: byId('recoveryRetryBtn'),
 
     heroKicker: document.querySelector('.hero-kicker'),
     heroIssue: byId('heroIssue'),
@@ -104,16 +105,16 @@
     deliveryText: byId('deliveryText'),
     cloudStatus: byId('cloudStatus'),
     refreshCloudBtn: byId('refreshCloudBtn'),
-    githubLink: byId('githubLink'),
-    githubDirectLink: byId('githubDirectLink'),
-    githubLoginLink: byId('githubLoginLink'),
-    loginHelper: byId('loginHelper'),
+    retryDeliveryBtn: byId('retryDeliveryBtn'),
     copyBtn: byId('copyBtn'),
     redoBtn: byId('redoBtn'),
     popupNote: byId('popupNote'),
     copyStatus: byId('copyStatus'),
     lengthNote: byId('lengthNote'),
     saveNoticePending: byId('saveNoticePending'),
+    saveNoticePendingIcon: byId('saveNoticePendingIcon'),
+    saveNoticePendingTitle: byId('saveNoticePendingTitle'),
+    saveNoticePendingText: byId('saveNoticePendingText'),
     saveNoticeDone: byId('saveNoticeDone'),
     reflectionSnapshot: byId('reflectionSnapshot'),
 
@@ -147,6 +148,7 @@
     importErrorShown: false,
     pendingLocal: false,
     cloudConfirmed: false,
+    freshGuard: false,
     refreshLoading: false,
     loadSeq: 0,
     loadAbort: null,
@@ -300,6 +302,8 @@
     return {
       date: article.date,
       issue: Number.isInteger(g.issue) ? g.issue : article.issue,
+      clientId: typeof g.clientId === 'string' && g.clientId ? g.clientId : undefined,
+      submittedAt: typeof g.submittedAt === 'string' && g.submittedAt ? g.submittedAt : undefined,
       answers: answers,
       reflection: normalizeReflection(g.reflection),
       keyAnswers: keyAnswers,
@@ -509,6 +513,219 @@
   }
 
   /* ------------------------------------------------------------------ *
+   * direct inbox delivery (webhook.site) + raw cloud confirmation
+   * ------------------------------------------------------------------ */
+
+  var deliveryInFlight = {};
+  var deliveryPromises = {};
+  var deliveryErrors = {};
+  var recoveryAttempt = null;
+  var recoveryAttemptRunning = false;
+
+  function inboxConfigUrl() {
+    var data = window.__COG_DATA__;
+    var url = data && data.inbox && typeof data.inbox.url === 'string' ? data.inbox.url.trim() : '';
+    return /^https?:\/\//i.test(url) ? url : '';
+  }
+
+  function makeClientId() {
+    try {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID();
+    } catch (err) { /* fall through */ }
+    var hex = '0123456789abcdef';
+    var out = '';
+    try {
+      if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+        var bytes = new Uint8Array(16);
+        window.crypto.getRandomValues(bytes);
+        for (var i = 0; i < bytes.length; i++) out += hex.charAt(bytes[i] & 15);
+        return 'fallback-' + Date.now().toString(36) + '-' + out;
+      }
+    } catch (err) { /* fall through */ }
+    for (var j = 0; j < 32; j++) out += hex.charAt(Math.floor(Math.random() * 16));
+    return 'fallback-' + Date.now().toString(36) + '-' + out;
+  }
+
+  function ensureGradedIdentity(graded) {
+    var changed = false;
+    if (!graded.clientId) { graded.clientId = makeClientId(); changed = true; }
+    if (!graded.submittedAt) {
+      var stamp = (typeof graded.gradedAt === 'number' && isFinite(graded.gradedAt)) ? graded.gradedAt : Date.now();
+      graded.submittedAt = new Date(stamp).toISOString();
+      changed = true;
+    }
+    if (!Number.isInteger(graded.issue)) {
+      var entry = getIssueEntry(graded.date);
+      if (entry && Number.isInteger(entry.issue)) { graded.issue = entry.issue; changed = true; }
+      else if (state.article && state.article.date === graded.date && Number.isInteger(state.article.issue)) {
+        graded.issue = state.article.issue; changed = true;
+      }
+    }
+    if (changed) storageSet(gradedKey(graded.date), graded);
+    return graded;
+  }
+
+  function buildInboxPayload(graded) {
+    ensureGradedIdentity(graded);
+    return {
+      v: 1,
+      kind: 'cognitive-answer',
+      clientId: graded.clientId,
+      date: graded.date,
+      issue: graded.issue,
+      answers: { q1: graded.answers.q1, q2: graded.answers.q2, q3: graded.answers.q3 },
+      reflection: graded.reflection,
+      submittedAt: graded.submittedAt
+    };
+  }
+
+  function hasInboxSent(graded) {
+    var sent = storageGet('inboxSent.' + graded.date);
+    return Boolean(sent && typeof sent === 'object' && sent.clientId && sent.clientId === graded.clientId);
+  }
+
+  function markInboxSent(graded) {
+    storageSet('inboxSent.' + graded.date, {
+      clientId: graded.clientId,
+      d: graded.date,
+      date: graded.date,
+      issue: graded.issue,
+      score: graded.score,
+      reflection: graded.reflection,
+      submittedAt: graded.submittedAt
+    });
+  }
+
+  async function postToInbox(graded) {
+    var url = inboxConfigUrl();
+    if (!url) throw makeKindError('no-inbox', '缺少云端收件箱配置');
+    var payload = buildInboxPayload(graded);
+    if (!Number.isInteger(payload.issue)) throw makeKindError('bad-payload', '缺少期号');
+    var ctrl = new AbortController();
+    var timer = window.setTimeout(function () { ctrl.abort(); }, 15000);
+    try {
+      var res;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          mode: 'cors',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: ctrl.signal
+        });
+      } catch (err) {
+        throw makeKindError('network', '网络异常');
+      }
+      if (!res.ok) {
+        var httpErr = makeKindError('http', 'HTTP ' + res.status);
+        httpErr.status = res.status;
+        throw httpErr;
+      }
+      return payload;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  function deliveryErrorMessage(err) {
+    if (err && err.kind === 'no-inbox') return '页面没有配置云端收件箱（inbox.url），所以这次还没送达。';
+    if (err && err.kind === 'bad-payload') return '这份作答缺少必要信息，暂时无法送达云端收件箱。';
+    if (err && err.kind === 'http') return '云端收件箱返回 HTTP ' + err.status + '，这次作答还没送达。';
+    if (err && err.kind === 'timeout') return '送达云端收件箱超时，这次作答还没送达。';
+    return '网络异常，没联系上云端收件箱，这次作答还没送达。';
+  }
+
+  async function deliverGraded(graded) {
+    if (!graded || !graded.date) return false;
+    ensureGradedIdentity(graded);
+    var date = graded.date;
+    if (hasInboxSent(graded)) {
+      if (state.graded && state.graded.date === date) { updateDeliveryStatus(); updateProgressUI(); }
+      return true;
+    }
+    if (deliveryPromises[date]) return deliveryPromises[date];
+    deliveryInFlight[date] = true;
+    delete deliveryErrors[date];
+    if (state.graded && state.graded.date === date) { updateDeliveryStatus(); updateProgressUI(); }
+    var promise = (async function () {
+      try {
+        await postToInbox(graded);
+        markInboxSent(graded);
+        delete deliveryErrors[date];
+        return true;
+      } catch (err) {
+        deliveryErrors[date] = deliveryErrorMessage(err);
+        return false;
+      } finally {
+        delete deliveryInFlight[date];
+        delete deliveryPromises[date];
+        if (state.graded && state.graded.date === date) {
+          updateDeliveryStatus();
+          updateProgressUI();
+          if (state.deliveryStatus === 'delivered' && !pollTimer) startCloudPolling();
+        }
+        updateRecoveryPanel();
+      }
+    })();
+    deliveryPromises[date] = promise;
+    return promise;
+  }
+
+  function listPendingLocalGraded() {
+    var storageKeys = [];
+    try {
+      for (var i = 0; i < window.localStorage.length; i++) {
+        var key = window.localStorage.key(i);
+        if (key && key.indexOf(STORE_PREFIX + 'graded.') === 0) storageKeys.push(key);
+      }
+    } catch (err) { return []; }
+    var items = [];
+    storageKeys.forEach(function (storageKey) {
+      var date = storageKey.slice((STORE_PREFIX + 'graded.').length);
+      if (!isValidDateString(date)) return;
+      var entry = getIssueEntry(date);
+      if (entry && entry.answered === true) return;
+      var g = storageGet(gradedKey(date));
+      if (!g || typeof g !== 'object' || g.date !== date) return;
+      if (!g.answers || typeof g.answers !== 'object') return;
+      if (typeof g.reflection !== 'string' || typeof g.score !== 'number') return;
+      ensureGradedIdentity(g);
+      items.push({ date: date, graded: g, entry: entry });
+    });
+    items.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    return items;
+  }
+
+  async function autoDeliverPendingLocalAnswers() {
+    if (recoveryAttemptRunning) return;
+    var pending = listPendingLocalGraded();
+    var unsent = pending.filter(function (item) { return !hasInboxSent(item.graded); });
+    if (!unsent.length) { updateRecoveryPanel(); return; }
+    recoveryAttemptRunning = true;
+    recoveryAttempt = {
+      attempted: unsent.map(function (item) { return item.date; }),
+      success: [], failed: [], running: true
+    };
+    updateRecoveryPanel();
+    var results = await Promise.all(unsent.map(function (item) {
+      var current = (state.graded && state.graded.date === item.date) ? state.graded : item.graded;
+      return deliverGraded(current).then(
+        function (ok) { return { date: item.date, ok: Boolean(ok) }; },
+        function () { return { date: item.date, ok: false }; }
+      );
+    }));
+    results.forEach(function (r) {
+      if (r.ok) recoveryAttempt.success.push(r.date); else recoveryAttempt.failed.push(r.date);
+    });
+    recoveryAttempt.success.sort();
+    recoveryAttempt.failed.sort();
+    recoveryAttempt.running = false;
+    recoveryAttemptRunning = false;
+    updateRecoveryPanel();
+  }
+
+  /* ------------------------------------------------------------------ *
    * cloud confirmation, GitHub login route and local recovery
    * ------------------------------------------------------------------ */
 
@@ -602,9 +819,10 @@
     var wasConfirmed = state.cloudConfirmed;
     state.index = index;
     state.pendingLocal = false;
+    state.freshGuard = false;
     renderSelect();
     renderArchives();
-    updateCloudStatus();
+    updateDeliveryStatus();
     updateRecoveryPanel();
     updateProgressUI();
     return !wasConfirmed && state.cloudConfirmed;
@@ -635,7 +853,7 @@
     if (token !== pollToken || !state.graded || !state.article || state.cloudConfirmed) return;
     pollTimer = 0;
     if (Date.now() - pollStartedAt > POLL_MAX_MS) {
-      setPopupNote('自动确认已超过约 9 分钟，仍没有收到云端确认。若已点过 Create issue，可稍后再点「刷新云端状态」，或检查登录账号权限后重新提交。', true);
+      setPopupNote('自动确认已超过约 9 分钟，仍没有查到入档。可以稍后再点「刷新云端状态」；已送达收件箱的作答不会丢失。', true);
       return;
     }
     var raw;
@@ -654,14 +872,14 @@
     }
     var newlyConfirmed = applyLiveIndex(index);
     if (newlyConfirmed) {
-      setPopupNote('云端已确认收到：' + state.graded.score + ' / ' + state.graded.total + '。', false);
-      announce('云端已确认收到：' + state.graded.score + ' / ' + state.graded.total + '。');
+      setPopupNote('已计入学习档案：' + state.graded.score + ' / ' + state.graded.total + '。', false);
+      announce('已计入学习档案：' + state.graded.score + ' / ' + state.graded.total + '。');
       return;
     }
     if (token !== pollToken) return;
     if (Date.now() - pollStartedAt >= POLL_HINT_AFTER_MS && !pollHintShown) {
       pollHintShown = true;
-      setPopupNote('还没收到云端确认——请确认已在 GitHub 点 Create issue；若已点，可稍后刷新。', true);
+      setPopupNote('已送达收件箱，但还没查到入档——后端入档可能有延迟，可以稍后刷新。', true);
     }
     scheduleCloudPoll(token);
   }
@@ -704,16 +922,33 @@
 
   function updateRecoveryPanel() {
     if (!els.recoveryPanel) return;
-    var dates = listPendingRecoveryDates();
-    if (!dates.length) {
+    var pending = listPendingLocalGraded();
+    if (!pending.length) {
       els.recoveryPanel.hidden = true;
       els.recoveryList.textContent = '';
       els.recoveryList.dataset.sig = '';
       setTextIfChanged(els.recoveryText, '');
+      if (els.recoveryRetryBtn) els.recoveryRetryBtn.hidden = true;
       return;
     }
+    var dates = pending.map(function (item) { return item.date; });
     var shortDates = dates.map(function (d) { return d.slice(5); });
-    setTextIfChanged(els.recoveryText, '发现 ' + dates.length + ' 份已判分但云端未收到的作答：' + shortDates.join('、') + '。你的选择与简答还在本机，点「补交」即可重新打开该期并提交。');
+    var sentCount = pending.filter(function (item) { return hasInboxSent(item.graded); }).length;
+    var unsentCount = pending.length - sentCount;
+    var summary = '';
+    if (recoveryAttempt && !recoveryAttempt.running && recoveryAttempt.attempted.length) {
+      var stillPending = recoveryAttempt.attempted.filter(function (d) { return dates.indexOf(d) !== -1; });
+      if (stillPending.length) {
+        summary = '已自动送达 ' + recoveryAttempt.attempted.length + ' 份之前未收到的作答到云端收件箱（' + recoveryAttempt.attempted.map(function (d) { return d.slice(5); }).join('、') + '）；已成功 ' + recoveryAttempt.success.length + '，失败 ' + recoveryAttempt.failed.length + '。';
+        if (recoveryAttempt.failed.length) summary += '失败的可以点对应日期查看，或点「重试未送达的作答」。';
+        if (sentCount > 0) summary += ' 已送达收件箱的作答正在等待后端入档。';
+      }
+    }
+    if (!summary) {
+      if (unsentCount > 0) summary = '还有 ' + pending.length + ' 份已判分、但云端尚未计入的作答（' + shortDates.join('、') + '）。未送达的会自动送达云端收件箱；也可以点对应日期查看或重试。';
+      else summary = '有 ' + pending.length + ' 份已送达云端收件箱、但还没计入学习档案的作答（' + shortDates.join('、') + '）。已送达的不会重复发送；入档确认后这里会自动消失。';
+    }
+    setTextIfChanged(els.recoveryText, summary);
     var sig = dates.join(',');
     if (els.recoveryList.dataset.sig !== sig) {
       els.recoveryList.textContent = '';
@@ -727,6 +962,11 @@
         els.recoveryList.appendChild(b);
       });
       els.recoveryList.dataset.sig = sig;
+    }
+    if (els.recoveryRetryBtn) {
+      els.recoveryRetryBtn.hidden = unsentCount === 0;
+      els.recoveryRetryBtn.disabled = recoveryAttemptRunning;
+      setTextIfChanged(els.recoveryRetryBtn, recoveryAttemptRunning ? '正在送达云端…' : '重试未送达的作答');
     }
     els.recoveryPanel.hidden = false;
   }
@@ -1276,21 +1516,13 @@
     els.lengthNote.hidden = true;
     els.lengthNote.textContent = '';
     els.copyBtn.disabled = false;
-    els.copyBtn.textContent = '复制提交内容';
+    els.copyBtn.textContent = '复制我的作答';
     els.lengthNote.dataset.omitted = '';
   }
 
   function displayGraded(options) {
-    options = options || {};
-    var autoOpen = Boolean(options.autoOpen);
     if (!state.article || !state.graded) return;
-    var issue = buildIssue(state.article, state.graded);
-    if (issue.overBudget) {
-      abandonGradedForOversizeIssue(issue);
-      return;
-    }
-    state.issue = issue;
-    state.pendingLocal = autoOpen;
+    state.issue = null;
     state.cloudConfirmed = false;
     setControlMode('graded');
     clearFeedback();
@@ -1312,32 +1544,17 @@
     setTextIfChanged(els.scoreTotal, '/ ' + total);
     setTextIfChanged(els.resultHeading, headlineFor(score, total));
     setTextIfChanged(els.resultSummary, summaryFor(score, total));
-
-    if (state.issue.truncated) {
-      els.lengthNote.hidden = false;
-      els.lengthNote.textContent = '简答较长：为让 GitHub 链接不超长，Issue 的人读摘要只展示前 ' + state.issue.shownChars + ' 个字符（共 ' + state.issue.totalChars + ' 个）；完整简答仍完整保存在隐藏的提交标记里，云端读取不受影响。';
-    } else {
-      els.lengthNote.hidden = true;
-      els.lengthNote.textContent = '';
-    }
+    els.lengthNote.hidden = true;
+    els.lengthNote.textContent = '';
 
     els.reflectionSnapshot.textContent = state.graded.reflection || '这次没有写简答。之后想到了，也可以再补一次。';
     els.reflectionSnapshot.classList.toggle('is-empty', !state.graded.reflection);
 
     els.result.hidden = false;
     updateProgressUI();
-    updateCloudStatus();
+    updateDeliveryStatus();
     updateRecoveryPanel();
-    if (state.cloudConfirmed) stopCloudPolling();
-    else startCloudPolling();
-
-    if (autoOpen) {
-      openIssue();
-      window.requestAnimationFrame(function () {
-        els.result.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
-        try { els.resultHeading.focus({ preventScroll: true }); } catch (err) { els.resultHeading.focus(); }
-      });
-    }
+    if (state.deliveryStatus === 'delivered' && !pollTimer) startCloudPolling();
     requestProgressUpdate();
   }
 
@@ -1432,41 +1649,94 @@
   }
 
   function updateCloudStatus() {
+    updateDeliveryStatus();
+  }
+
+  function updateDeliveryStatus() {
     if (!state.graded || !state.article) return;
-    var total = state.graded.total;
-    var score = state.graded.score;
-    var entry = getIssueEntry(state.graded.date);
-    var confirmed = !state.pendingLocal && indexConfirmsGraded(entry, state.graded);
-    var previouslyConfirmed = state.cloudConfirmed;
-    state.cloudConfirmed = confirmed;
-    var text;
-    if (confirmed) {
-      text = '✓ 云端已确认收到 ' + score + ' / ' + total + '。';
-    } else if (!state.pendingLocal && entry && entry.answered === true && typeof entry.score === 'number' && entry.score !== score) {
-      text = '云端记录是 ' + entry.score + ' / ' + total + '，与本次本地判分 ' + score + ' / ' + total + ' 不一致；这次可能还没送达云端，可重新提交后再点「刷新云端状态」。';
-    } else {
-      text = '本地已判分 ' + score + ' / ' + total + ' · 云端尚未收到。完成 GitHub 提交后，这里会更新为「云端已确认收到」。';
+    var graded = state.graded;
+    var total = graded.total;
+    var score = graded.score;
+    var entry = getIssueEntry(graded.date);
+    ensureGradedIdentity(graded);
+    var archived = !state.freshGuard && indexConfirmsGraded(entry, graded);
+    var previouslyArchived = state.cloudConfirmed;
+    state.cloudConfirmed = archived;
+    var sent = storageGet('inboxSent.' + graded.date);
+    var delivered = Boolean(sent && sent.clientId && sent.clientId === graded.clientId);
+    var sending = Boolean(deliveryInFlight[graded.date]);
+    var errText = deliveryErrors[graded.date] || '';
+    var status = archived ? 'archived' : (delivered ? 'delivered' : (sending ? 'sending' : (errText ? 'failed' : 'unsent')));
+    state.deliveryStatus = status;
+
+    var eyebrow = '本页已判分 · 尚未送达';
+    var bannerTitle = '本页已判分 · 尚未送达云端';
+    var bannerText = '这一步还没送达云端收件箱。点「重新送达云端」重试；也可以「复制我的作答」发回对话。';
+    var statusText = '本地已判分 ' + score + ' / ' + total + ' · 尚未送达云端收件箱。';
+    var icon = '!';
+    if (status === 'sending') {
+      eyebrow = '本页已判分 · 正在送达';
+      bannerTitle = '本页已判分 · 正在送达云端…';
+      bannerText = '正在把这次作答送到云端收件箱；不需要刷新页面。';
+      statusText = '正在送达云端…';
+      icon = '…';
+    } else if (status === 'delivered') {
+      eyebrow = '已送达云端收件箱 · 等待入档';
+      bannerTitle = '✓ 云端收件箱已收到这次作答 · 回执 ' + graded.clientId;
+      bannerText = '已送达云端收件箱，正在等待后端计入学习档案。已送达的作答不会重复发送。';
+      statusText = '✓ 云端收件箱已收到这次作答 · 回执 ' + graded.clientId;
+      icon = '✓';
+    } else if (status === 'archived') {
+      eyebrow = '已计入学习档案';
+      bannerTitle = '✓ 已计入学习档案';
+      bannerText = '云端已确认并计入学习档案（' + score + ' / ' + total + '）。想修改可以「重新作答」。';
+      statusText = '✓ 已计入学习档案：' + score + ' / ' + total + '。';
+      icon = '✓';
+    } else if (status === 'failed' && errText) {
+      bannerText = errText + ' 本次只在本页判分；点「重新送达云端」重试，或复制我的作答发回对话。';
+      statusText = errText;
     }
-    setTextIfChanged(els.cloudStatus, text);
-    setTextIfChanged(els.resultEyebrow, confirmed ? '云端已确认' : '本页已判分 · 待云端确认');
-    els.deliveryBanner.classList.toggle('is-confirmed', confirmed);
-    setTextIfChanged(els.deliveryIcon, confirmed ? '✓' : '!');
-    setTextIfChanged(els.deliveryTitle, confirmed
-      ? ('✓ 云端已确认收到 ' + score + ' / ' + total)
-      : '本页已判分 · 尚未保存到云端');
-    setTextIfChanged(els.deliveryText, confirmed
-      ? '云端已经有这一期的作答记录。想修改可以点「重新作答」。'
-      : '这一步还没有送达云端。请按下面的提示完成 GitHub 提交；只有本页显示「云端已确认」才算送达。');
-    els.saveNoticePending.hidden = confirmed;
-    els.saveNoticeDone.hidden = !confirmed;
-    els.githubLink.hidden = confirmed;
-    els.githubDirectLink.hidden = confirmed;
-    els.loginHelper.hidden = confirmed;
-    applyGithubTargets();
-    if (confirmed) {
-      rememberLoginConfirmed();
+    setTextIfChanged(els.resultEyebrow, eyebrow);
+    setTextIfChanged(els.deliveryTitle, bannerTitle);
+    setTextIfChanged(els.deliveryText, bannerText);
+    setTextIfChanged(els.deliveryIcon, icon);
+    setTextIfChanged(els.cloudStatus, statusText);
+    els.deliveryBanner.classList.toggle('is-confirmed', archived);
+    els.deliveryBanner.classList.toggle('is-delivered', status === 'delivered');
+    els.deliveryBanner.classList.toggle('is-sending', status === 'sending');
+
+    var pendingTitle;
+    var pendingText;
+    var pendingIcon = '!';
+    if (status === 'sending') {
+      pendingTitle = '正在送达云端收件箱…';
+      pendingText = '请稍候，不需要刷新页面。';
+      pendingIcon = '…';
+    } else if (status === 'delivered') {
+      pendingTitle = '已送达云端收件箱，正在等待后端入档。';
+      pendingText = '已成功送达，不会重复发送、也不需要登录。入档确认后会显示「已计入学习档案」；也可以稍后点「刷新云端状态」。';
+      pendingIcon = '✓';
+    } else if (status === 'failed') {
+      pendingTitle = '这一步还没送达云端收件箱。';
+      pendingText = errText + ' 点「重新送达云端」重试；也可以「复制我的作答」发回对话让助手代记。';
+    } else if (status === 'unsent') {
+      pendingTitle = '这一步还没送达云端收件箱。';
+      pendingText = '点「重新送达云端」重试；也可以「复制我的作答」发回对话让助手代记。';
+    }
+    els.saveNoticePending.hidden = archived;
+    els.saveNoticeDone.hidden = !archived;
+    if (!archived) {
+      if (els.saveNoticePendingIcon) setTextIfChanged(els.saveNoticePendingIcon, pendingIcon);
+      if (els.saveNoticePendingTitle) setTextIfChanged(els.saveNoticePendingTitle, pendingTitle);
+      if (els.saveNoticePendingText) setTextIfChanged(els.saveNoticePendingText, pendingText);
+    }
+    els.retryDeliveryBtn.hidden = !(status === 'failed' || status === 'unsent' || status === 'sending');
+    els.retryDeliveryBtn.disabled = status === 'sending';
+    setTextIfChanged(els.retryDeliveryBtn, status === 'sending' ? '正在送达云端…' : '重新送达云端');
+    els.redoBtn.disabled = sending;
+    if (archived) {
       stopCloudPolling();
-      if (!previouslyConfirmed) updateRecoveryPanel();
+      if (!previouslyArchived) updateRecoveryPanel();
     }
   }
 
@@ -1495,6 +1765,7 @@
     els.answerForm.setAttribute('aria-busy', busy ? 'true' : 'false');
     var label = '提交并判分';
     if (busy) label = '正在判分…';
+    else if (state.view === 'graded' && state.graded && deliveryInFlight[state.graded.date]) label = '正在送达云端…';
     else if (state.view === 'graded') label = '已判分';
     else if (state.submitErrorKind === 'keys') label = '再试一次';
     else if (state.submitErrorKind === 'url') label = '修改后再提交';
@@ -1576,9 +1847,10 @@
 
     var tip;
     if (view === 'graded') {
-      tip = state.cloudConfirmed
-        ? '云端已确认收到这份作答。想重来，可以点「重新作答」。'
-        : '本页已判分，但这一步还没送达云端。请按结果区的提示登录 GitHub 并点 Create issue，再回来确认。';
+      if (state.deliveryStatus === 'archived') tip = '已计入学习档案。想重来，可以点「重新作答」。';
+      else if (state.deliveryStatus === 'delivered') tip = '已送达云端收件箱，等待后端入档。可以稍后点「刷新云端状态」。';
+      else if (state.deliveryStatus === 'sending') tip = '正在把这次作答送达云端收件箱…';
+      else tip = '本页已判分，但还没送达云端收件箱。点「重新送达云端」重试，或复制我的作答发回对话。';
     } else if (view === 'imported') {
       tip = state.importedRevealed
         ? '讲解已展开。想自己再走一遍，点「重新作答」。'
@@ -1732,6 +2004,7 @@
   function applyGrade(key, options) {
     options = options || {};
     var article = state.article;
+    var gradedAt = Date.now();
     var reflection = normalizeReflection(state.draft.reflection);
     if (reflection !== state.draft.reflection) {
       state.draft.reflection = reflection;
@@ -1747,13 +2020,15 @@
     state.graded = {
       date: article.date,
       issue: article.issue,
+      clientId: makeClientId(),
+      submittedAt: new Date(gradedAt).toISOString(),
       answers: answers,
       reflection: reflection,
       keyAnswers: key.answers,
       explanations: key.explanations,
       score: score,
       total: article.quiz.length,
-      gradedAt: Date.now()
+      gradedAt: gradedAt
     };
     state.keys = key;
     state.view = 'graded';
@@ -1761,11 +2036,16 @@
     state.submitting = false;
     state.reviewLoading = false;
     state.importedRevealed = false;
+    state.freshGuard = true;
+    state.cloudConfirmed = false;
+    delete deliveryErrors[article.date];
+    deliveryErrors = deliveryErrors || {};
+    storageRemove('inboxSent.' + article.date);
     clearSubmitError();
     clearMissingMarks();
     storageSet(gradedKey(article.date), state.graded);
     persistDraft();
-    displayGraded({ autoOpen: Boolean(options.autoOpen) });
+    displayGraded();
   }
 
   async function handleSubmit(event) {
@@ -1838,7 +2118,14 @@
       updateProgressUI();
       return;
     }
-    applyGrade(key, { autoOpen: true });
+    applyGrade(key);
+    deliverGraded(state.graded);
+    window.requestAnimationFrame(function () {
+      if (state.view === 'graded' && state.graded) {
+        els.result.scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+        try { els.resultHeading.focus({ preventScroll: true }); } catch (err) { els.resultHeading.focus(); }
+      }
+    });
   }
 
   function openIssue() {
@@ -2025,19 +2312,19 @@
 
   var copyResetTimer = 0;
   async function handleCopy() {
-    if (!state.issue) return;
-    var pack = '【标题】' + state.issue.title + '\n\n【Issue 正文】\n' + state.issue.body;
+    if (!state.graded) return;
+    var pack = JSON.stringify(buildInboxPayload(state.graded), null, 2);
     var ok = await writeClipboard(pack);
     window.clearTimeout(copyResetTimer);
     if (ok) {
-      setTextIfChanged(els.copyStatus, '已复制标题与正文。如果 GitHub 页面没有自动带入，请把标题填到 Title，把正文粘到 Description。');
+      setTextIfChanged(els.copyStatus, '已复制我的作答。如果自动送达失败，可以把这段发回对话让助手代记。');
       els.copyBtn.textContent = '已复制 ✓';
       copyResetTimer = window.setTimeout(function () {
-        els.copyBtn.textContent = '复制提交内容';
+        els.copyBtn.textContent = '复制我的作答';
         setTextIfChanged(els.copyStatus, '');
       }, 4000);
     } else {
-      setTextIfChanged(els.copyStatus, '复制没有成功。可以再点一次，或在 GitHub 新 issue 页面粘贴预填内容。');
+      setTextIfChanged(els.copyStatus, '复制没有成功，可以再点一次。');
     }
   }
 
@@ -2047,8 +2334,12 @@
 
   function handleRedo() {
     if (state.view !== 'graded' || !state.article) return;
+    if (deliveryInFlight[state.article.date]) return;
     stopCloudPolling();
     state.cloudConfirmed = false;
+    state.freshGuard = false;
+    storageRemove('inboxSent.' + state.article.date);
+    delete deliveryErrors[state.article.date];
     storageRemove(gradedKey(state.article.date));
     state.graded = null;
     state.keys = null;
@@ -2159,14 +2450,19 @@
       var newlyConfirmed = applyLiveIndex(index);
       setTextIfChanged(els.copyStatus, '');
       if (state.cloudConfirmed) {
-        setPopupNote('云端已确认收到：' + state.graded.score + ' / ' + state.graded.total + '。', false);
-        announce('云端已确认收到：' + state.graded.score + ' / ' + state.graded.total + '。');
+        setPopupNote('已计入学习档案：' + state.graded.score + ' / ' + state.graded.total + '。', false);
+        announce('已计入学习档案：' + state.graded.score + ' / ' + state.graded.total + '。');
+      } else if (state.deliveryStatus === 'delivered') {
+        setPopupNote('已送达云端收件箱，但还没查到入档。后端入档可能有延迟，稍后再点「刷新云端状态」。', false);
+        announce('已送达收件箱，还没查到入档。');
+      } else if (state.deliveryStatus === 'sending') {
+        setPopupNote('正在送达云端收件箱，请稍候…', false);
       } else {
-        setPopupNote('已重新读取云端状态，但还没收到这一期的确认。请确认已在 GitHub 点过 Create issue，并且登录的是有该私有库权限的账号；稍后可以再刷新。', true);
+        setPopupNote('已刷新云端状态，但还没查到入档；这次作答也还没成功送达云端收件箱，请先点「重新送达云端」。', true);
         announce('还没收到云端确认。');
       }
       // Manual refresh may happen when no timer is active; keep trying in the background.
-      if (!state.cloudConfirmed && !pollTimer) startCloudPolling();
+      if (state.deliveryStatus === 'delivered' && !pollTimer) startCloudPolling();
     } catch (err) {
       if (seq !== state.loadSeq) return;
       setPopupNote(liveIndexErrorMessage(err), true);
@@ -2227,6 +2523,7 @@
     state.submitting = false;
     state.pendingLocal = false;
     state.cloudConfirmed = false;
+    state.freshGuard = false;
     state.reviewLoading = false;
     state.importedRevealed = false;
 
@@ -2298,6 +2595,7 @@
       }
       var date = paramDate || state.index.latest;
       await loadDate(date, { urlMode: 'none', focus: false });
+      autoDeliverPendingLocalAnswers();
     } catch (err) {
       if (seq !== state.loadSeq || (err && err.kind === 'abort')) return;
       showBootError(err);
@@ -2318,6 +2616,7 @@
     state.importedRevealed = false;
     state.pendingLocal = false;
     state.cloudConfirmed = false;
+    state.freshGuard = false;
     state.refreshLoading = false;
 
     var draft = readDraft(article);
@@ -2341,7 +2640,7 @@
     renderArchives();
     showIssueView();
 
-    if (state.view === 'graded') displayGraded({ autoOpen: false });
+    if (state.view === 'graded') displayGraded();
     else if (state.view === 'imported') displayImported();
     else displayEditing();
     updateRecoveryPanel();
@@ -2409,20 +2708,12 @@
   els.redoBtn.addEventListener('click', handleRedo);
   els.refreshCloudBtn.addEventListener('click', handleRefreshCloud);
   els.copyBtn.addEventListener('click', handleCopy);
-  els.githubLink.addEventListener('click', function () {
-    if (isLoginConfirmed()) {
-      setPopupNote('已在新标签页打开 GitHub 预填 issue 页面。请点一次 Create issue；回到本页并确认后，才算送达。', false);
-    } else {
-      setPopupNote('已在新标签页打开 GitHub 登录页；登录后会跳回预填 issue 页面。请点一次 Create issue，然后回到本页等确认或点「刷新云端状态」。', false);
-    }
+  els.retryDeliveryBtn.addEventListener('click', function () {
+    if (!state.graded || deliveryInFlight[state.graded.date]) return;
+    deliverGraded(state.graded);
   });
-  els.githubDirectLink.addEventListener('click', function () {
-    rememberLoginConfirmed();
-    applyGithubTargets();
-    setPopupNote('已记住你已登录，并打开预填 issue 页面。请点一次 Create issue；回到本页并确认后，才算送达。', false);
-  });
-  els.githubLoginLink.addEventListener('click', function () {
-    setPopupNote('已打开 GitHub 登录页（只做登录，不会自动提交）。登录后回到本页，再点「去 GitHub 登录并提交」或「我已登录，直接打开提交页」。', false);
+  els.recoveryRetryBtn.addEventListener('click', function () {
+    autoDeliverPendingLocalAnswers();
   });
   els.recoveryList.addEventListener('click', function (event) {
     var btn = event.target && event.target.closest ? event.target.closest('button[data-date]') : null;

@@ -1858,3 +1858,16 @@ a, summary, label, input, select, textarea { -webkit-tap-highlight-color: transp
 @media (max-width: 380px) {
   .recovery-list .btn { flex-basis: 100%; }
 }
+
+.delivery-banner.is-delivered {
+  border-color: rgba(31, 87, 72, .22);
+  background: #eff5ef;
+  color: #274d3f;
+}
+.delivery-banner.is-delivered .delivery-icon { background: #2f6e5c; color: #f7f2e5; }
+.delivery-banner.is-delivered .delivery-title { color: #1c4436; }
+.delivery-banner.is-delivered .delivery-text { color: #3f5b4d; }
+.recovery-retry { margin: 4px 0 0 42px; }
+@media (max-width: 760px) {
+  .recovery-retry { margin-left: 0; }
+}
